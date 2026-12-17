@@ -1,0 +1,12 @@
+// vp-same-firmware SoC without the MVU: same memory map as rtl/soc.sv and fw/platform.h.
+sram: Memory.MappedMemory @ sysbus 0x0
+    size: 0x10000
+
+cpu: CPU.PicoRV32 @ sysbus
+    cpuType: "rv32im"
+
+uart: UART.PicoSoC_SimpleUART @ sysbus 0x2000004
+
+// Test finisher: the firmware writes 0 (pass) or a fail code here at the end.
+finisher: Memory.MappedMemory @ sysbus 0x5000000
+    size: 0x1000

@@ -1,0 +1,6 @@
+build/
+snapshots/
+logs/
+robot_output.xml
+log.html
+report.html

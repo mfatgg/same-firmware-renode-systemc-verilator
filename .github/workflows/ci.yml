@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  same-firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TOOLS: ${{ github.workspace }}/../tools
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Verilator and Renode
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../tools
+          key: tools-ubuntu24-verilator-v5.054-renode-1.17.1-v1
+
+      - name: Install toolchain
+        run: PREFIX="$TOOLS" scripts/install-deps-ubuntu.sh
+
+      - name: Build and test (Renode + SystemC, Renode + verilated RTL, Verilator SoC)
+        run: |
+          export PATH="$TOOLS/verilator/bin:$PATH"
+          source "$TOOLS/venv-renode/bin/activate"
+          make ci RISCV_PREFIX=riscv64-unknown-elf- SYSTEMC_HOME=/usr \
+                  RENODE_ROOT="$TOOLS/renode-1.17.1"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: |
+            build/*.log
+            build/fw.bin
+            build/fw.bin.sha256
+            build/robot/

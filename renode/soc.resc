@@ -1,0 +1,8 @@
+:name: vp-same-firmware
+:description: PicoRV32 SoC; MVU as SystemC model ($mvu_kind == "systemc") or verilated RTL ($mvu_kind == "rtl")
+# Variables (set before including): $fw_bin, $mvu_bin, $repl
+mach create "vp"
+machine LoadPlatformDescription $repl
+sysbus LoadBinary $fw_bin 0x0
+sysbus WriteDoubleWord 0x5000000 0xFFFFFFFF
+cpu PC 0x0

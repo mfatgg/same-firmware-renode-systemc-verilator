@@ -1,0 +1,5 @@
+# Generic gate-level netlist of the MVU, simulated against tb/tb_mvu.sv.
+read_verilog -sv -DSYNTHESIS rtl/mvu.sv
+synth -top mvu -flatten
+rename mvu mvu
+write_verilog -noattr build/mvu_netlist.v
