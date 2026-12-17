@@ -1,0 +1,18 @@
+--- a/src/renode_bus.cpp	2026-12-17 17:37:00.667293370 +0100
++++ b/src/renode_bus.cpp	2026-12-17 17:37:00.679445728 +0100
+@@ -185,7 +185,14 @@
+     renodeAgent = this;
+     SocketCommunicationChannel* channel = new SocketCommunicationChannel();
+     communicationChannel = channel;
+-    channel->connect(receiverPort, senderPort, address);
++    // SocketCommunicationChannel::connect takes SocketConnectionArgs since the
++    // non-blocking DPI change; 0 keeps the old blocking handshake (renode#1044).
++    SocketConnectionArgs args;
++    args.receiverPort = receiverPort;
++    args.senderPort = senderPort;
++    args.address = address;
++    args.handshakeTimeout = 0;
++    channel->connect(&args);
+ }
+ 
+ void RenodeAgent::connectNative()

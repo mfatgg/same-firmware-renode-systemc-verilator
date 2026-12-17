@@ -1,0 +1,7 @@
+// MVU as a SystemC TLM-2.0 model in a separate process (systemc/renode_main.cpp).
+using "soc_base.repl"
+
+mvu: SystemC.SystemCPeripheral @ sysbus <0x4000000, +0x100>
+    address: "127.0.0.1"
+    port: 4242
+    timeSyncPeriodUS: 100

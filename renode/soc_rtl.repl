@@ -1,0 +1,8 @@
+// MVU as verilated SystemVerilog RTL behind an AXI shell (cosim/mvu_axi.sv).
+using "soc_base.repl"
+
+mvu: CoSimulated.CoSimulatedPeripheral @ sysbus <0x4000000, +0x100>
+    frequency: 100000000
+    limitBuffer: 100000
+    timeout: 10000
+    address: "127.0.0.1"
