@@ -20,9 +20,9 @@ Run Firmware
     Execute Command                 sysbus.uart CreateFileBackend @${LOG_DIR}/${log} true
     Create Terminal Tester          sysbus.uart  timeout=120
     Start Emulation
-    Wait For Line On Uart           vp-same-firmware: MVU test
-    Wait For Line On Uart           mvu id 0x4d565501
-    Wait For Line On Uart           RESULT: PASS 20/20
+    Wait For Line On Uart           vp-same-firmware: MVU v2 test
+    Wait For Line On Uart           mvu id 0x4d565502 ok
+    Wait For Line On Uart           RESULT: PASS 24/24
     Sleep                           0.5s
     ${code}=                        Execute Command  sysbus ReadDoubleWord 0x5000000
     Should Be Equal As Numbers      ${code}  0

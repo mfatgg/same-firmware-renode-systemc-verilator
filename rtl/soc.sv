@@ -3,11 +3,14 @@
 //   0x0000_0000  SRAM, SRAM_BYTES (code, data, stack)
 //   0x0200_0004  simpleuart clock divider
 //   0x0200_0008  simpleuart data
-//   0x0400_0000  MVU registers (0x20 bytes)
+//   0x0400_0000  MVU registers (0x24 bytes)
 //   0x0500_0000  test finisher (write: 0 = pass, else fail code)
-// The MVU's DMA master shares the SRAM with the CPU through a 2:1 arbiter (MVU first).
+// MVU DMA path: mvu (AXI4 manager) -> axi_window (DECERR at and above SRAM_BYTES,
+// random stalls if MEM_STALL) -> axi_sram -> 2:1 arbiter with the CPU (MVU first).
+// MVU interrupt: PicoRV32 IRQ line 4, level-sensitive (LATCHED_IRQ bit 4 = 0).
 module soc #(
     parameter int    SRAM_BYTES = 65536,
+    parameter int    MEM_STALL  = 1,
     parameter        INIT_FILE  = ""  // untyped: Yosys has no "string" parameters
 ) (
     input  logic        clk,
@@ -28,14 +31,20 @@ module soc #(
     logic [31:0] mem_addr, mem_wdata, mem_rdata;
     logic [3:0]  mem_wstrb;
 
-    // Unused CPU outputs (look-ahead, PCPI, IRQ, trace) are left open on purpose.
+    logic        mvu_irq;
+
+    // Unused CPU outputs (look-ahead, PCPI, EOI, trace) are left open on purpose.
     /* verilator lint_off PINCONNECTEMPTY */
     picorv32 #(
         .ENABLE_MUL(1),
         .ENABLE_DIV(1),
         .COMPRESSED_ISA(0),
-        .ENABLE_IRQ(0),
+        .ENABLE_IRQ(1),
+        .ENABLE_IRQ_QREGS(1),
+        .ENABLE_IRQ_TIMER(0),
+        .LATCHED_IRQ(32'hFFFF_FFEF),   // line 4 (MVU) level-sensitive, see PROBLEMS.md
         .PROGADDR_RESET(32'h0000_0000),
+        .PROGADDR_IRQ(32'h0000_0010),
         .STACKADDR(SRAM_BYTES)
     ) u_cpu (
         .clk, .resetn(rst_n),
@@ -44,7 +53,7 @@ module soc #(
         .mem_la_read(), .mem_la_write(), .mem_la_addr(), .mem_la_wdata(), .mem_la_wstrb(),
         .pcpi_valid(), .pcpi_insn(), .pcpi_rs1(), .pcpi_rs2(),
         .pcpi_wr(1'b0), .pcpi_rd(32'b0), .pcpi_wait(1'b0), .pcpi_ready(1'b0),
-        .irq(32'b0), .eoi(),
+        .irq({27'b0, mvu_irq, 4'b0}), .eoi(),
         .trace_valid(), .trace_data()
     );
     /* verilator lint_on PINCONNECTEMPTY */
@@ -57,18 +66,59 @@ module soc #(
     wire sel_finish = mem_valid && mem_addr == 32'h0500_0000;
     wire sel_none   = mem_valid && !(sel_sram || sel_div || sel_dat || sel_mvu || sel_finish);
 
-    // ---- MVU --------------------------------------------------------------------
+    // ---- MVU ----------------------------------------------------------------------
     logic        mvu_s_ready;
     logic [31:0] mvu_s_rdata;
     logic        m_valid, m_ready;
     logic [31:0] m_addr, m_wdata, m_rdata;
     logic [3:0]  m_wstrb;
 
+    // AXI between mvu and axi_window (a_*), and between axi_window and axi_sram (b_*)
+    logic a_arvalid, a_arready, a_rvalid, a_rready, a_rlast, a_awvalid, a_awready;
+    logic a_wvalid, a_wready, a_wlast, a_bvalid, a_bready;
+    logic [31:0] a_araddr, a_rdata, a_awaddr, a_wdata;
+    logic [7:0]  a_arlen, a_awlen;
+    logic [1:0]  a_rresp, a_bresp;
+    logic b_arvalid, b_arready, b_rvalid, b_rready, b_rlast, b_awvalid, b_awready;
+    logic b_wvalid, b_wready, b_wlast, b_bvalid, b_bready;
+    logic [31:0] b_araddr, b_rdata, b_awaddr, b_wdata;
+    logic [7:0]  b_arlen, b_awlen;
+    logic [1:0]  b_rresp, b_bresp;
+
     mvu u_mvu (
         .clk, .rst_n,
         .s_valid(sel_mvu), .s_addr(mem_addr[7:0]), .s_wdata(mem_wdata), .s_wstrb(mem_wstrb),
-        .s_ready(mvu_s_ready), .s_rdata(mvu_s_rdata),
-        .m_valid, .m_addr, .m_wdata, .m_wstrb, .m_ready, .m_rdata
+        .s_ready(mvu_s_ready), .s_rdata(mvu_s_rdata), .irq(mvu_irq),
+        .m_arvalid(a_arvalid), .m_arready(a_arready), .m_araddr(a_araddr), .m_arlen(a_arlen),
+        .m_rvalid(a_rvalid), .m_rready(a_rready), .m_rdata(a_rdata), .m_rresp(a_rresp),
+        .m_rlast(a_rlast), .m_awvalid(a_awvalid), .m_awready(a_awready), .m_awaddr(a_awaddr),
+        .m_awlen(a_awlen), .m_wvalid(a_wvalid), .m_wready(a_wready), .m_wdata(a_wdata),
+        .m_wlast(a_wlast), .m_bvalid(a_bvalid), .m_bready(a_bready), .m_bresp(a_bresp)
+    );
+
+    axi_window #(.LIMIT(SRAM_BYTES), .STALL(MEM_STALL)) u_win (
+        .clk, .rst_n,
+        .m_arvalid(a_arvalid), .m_arready(a_arready), .m_araddr(a_araddr), .m_arlen(a_arlen),
+        .m_rvalid(a_rvalid), .m_rready(a_rready), .m_rdata(a_rdata), .m_rresp(a_rresp),
+        .m_rlast(a_rlast), .m_awvalid(a_awvalid), .m_awready(a_awready), .m_awaddr(a_awaddr),
+        .m_awlen(a_awlen), .m_wvalid(a_wvalid), .m_wready(a_wready), .m_wdata(a_wdata),
+        .m_wlast(a_wlast), .m_bvalid(a_bvalid), .m_bready(a_bready), .m_bresp(a_bresp),
+        .s_arvalid(b_arvalid), .s_arready(b_arready), .s_araddr(b_araddr), .s_arlen(b_arlen),
+        .s_rvalid(b_rvalid), .s_rready(b_rready), .s_rdata(b_rdata), .s_rresp(b_rresp),
+        .s_rlast(b_rlast), .s_awvalid(b_awvalid), .s_awready(b_awready), .s_awaddr(b_awaddr),
+        .s_awlen(b_awlen), .s_wvalid(b_wvalid), .s_wready(b_wready), .s_wdata(b_wdata),
+        .s_wlast(b_wlast), .s_bvalid(b_bvalid), .s_bready(b_bready), .s_bresp(b_bresp)
+    );
+
+    axi_sram u_dma_port (
+        .clk, .rst_n,
+        .arvalid(b_arvalid), .arready(b_arready), .araddr(b_araddr), .arlen(b_arlen),
+        .rvalid(b_rvalid), .rready(b_rready), .rdata(b_rdata), .rresp(b_rresp), .rlast(b_rlast),
+        .awvalid(b_awvalid), .awready(b_awready), .awaddr(b_awaddr), .awlen(b_awlen),
+        .wvalid(b_wvalid), .wready(b_wready), .wdata(b_wdata), .wlast(b_wlast),
+        .bvalid(b_bvalid), .bready(b_bready), .bresp(b_bresp),
+        .mem_valid(m_valid), .mem_addr(m_addr), .mem_wdata(m_wdata), .mem_wstrb(m_wstrb),
+        .mem_ready(m_ready), .mem_rdata(m_rdata)
     );
 
     // ---- SRAM with 2:1 arbiter; one access per two cycles per requester -------

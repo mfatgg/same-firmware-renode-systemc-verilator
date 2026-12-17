@@ -5,3 +5,4 @@ mvu: SystemC.SystemCPeripheral @ sysbus <0x4000000, +0x100>
     address: "127.0.0.1"
     port: 4242
     timeSyncPeriodUS: 100
+    0 -> cpu@4

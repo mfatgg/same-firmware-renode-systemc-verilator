@@ -14,5 +14,8 @@ SECTIONS
         __bss_end = .;
     } > SRAM
     __stack_top = ORIGIN(SRAM) + LENGTH(SRAM);
+    /* 0x8000..0xBFFF are MVU buffers placed by the firmware (DMA_AREA), the stack
+       grows down from 0x10000. */
+    ASSERT(__bss_end <= 0x8000, "firmware overlaps the DMA area at 0x8000")
     /DISCARD/ : { *(.comment) *(.riscv.attributes) *(.note*) *(.eh_frame*) }
 }

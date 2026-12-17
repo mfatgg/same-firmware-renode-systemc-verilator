@@ -1,32 +1,31 @@
-"""Write the shared MVU test vectors.
+"""Write the shared MVU test data.
 
 Outputs (paths given on the command line):
-  fw/vectors.h          C arrays for the firmware (fixed edge and random cases)
-  build/mvu_vectors.txt one case per line for the SystemC and SV unit tests:
-                        rows cols m0..m63 v0..v7 y0..y(rows-1)   (decimal)
+  build/vectors.h         C arrays for the firmware (fixed edge and random cases)
+  build/mvu_scenarios.txt scenarios for the SystemC and SV unit tests, one block each:
+      S <name> <desc>          start of a scenario, first descriptor address
+      M <addr> <word>          initial memory word
+      B <r|w> <addr> <beats>   expected bus burst, in order
+      E <status> <err_code> <err_addr> <done_count>
+      C <addr> <word>          expected final memory word
+      X                        end of the scenario
+  All numbers hexadecimal except beats, err_code and done_count (decimal).
 """
 
-import random
 import sys
 
-from golden import ERROR_CASES, Case, checksum, firmware_cases, matvec
+from golden import Case, Scenario, checksum, firmware_cases, matvec, run_chain, unit_scenarios
 
 
-def unit_cases(n_random: int, seed: int = 7) -> list[Case]:
-    rng = random.Random(seed)
-    cases = list(firmware_cases())
-    for _ in range(n_random):
-        rows, cols = rng.randint(1, 8), rng.randint(1, 8)
-        mat = tuple(tuple(rng.randint(-128, 127) for _ in range(8)) for _ in range(8))
-        vec = tuple(rng.randint(-128, 127) for _ in range(8))
-        cases.append(Case(rows, cols, mat, vec))
-    return cases
-
-
-def vector_line(case: Case) -> str:
-    flat = [v for row in case.mat for v in row]
-    fields = [case.rows, case.cols, *flat, *case.vec, *matvec(case)]
-    return " ".join(str(v) for v in fields)
+def scenario_block(sc: Scenario) -> str:
+    res, final = run_chain(sc.mem, sc.desc)
+    lines = [f"S {sc.name} {sc.desc:08x}"]
+    lines += [f"M {a:08x} {w:08x}" for a, w in sorted(sc.mem.items())]
+    lines += [f"B {kind} {addr:08x} {beats}" for kind, addr, beats in res.bursts]
+    lines.append(f"E {res.status:x} {res.err_code} {res.err_addr:08x} {res.done_count}")
+    lines += [f"C {a:08x} {w:08x}" for a, w in sorted(final.items())]
+    lines.append("X")
+    return "\n".join(lines) + "\n"
 
 
 def c_header(cases: list[Case]) -> str:
@@ -43,10 +42,7 @@ def c_header(cases: list[Case]) -> str:
         "    uint32_t checksum;",
         "} mvu_case_t;",
         "",
-        "typedef struct { uint8_t rows, cols, mat_off, vec_off, dst_off; } mvu_err_case_t;",
-        "",
         f"#define MVU_N_CASES {len(cases)}",
-        f"#define MVU_N_ERR_CASES {len(ERROR_CASES)}",
         "",
         "static const mvu_case_t mvu_cases[MVU_N_CASES] = {",
     ]
@@ -60,22 +56,17 @@ def c_header(cases: list[Case]) -> str:
             f"0x{checksum(y):08x}u}},"
         )
     out.append("};")
-    out.append("")
-    out.append("static const mvu_err_case_t mvu_err_cases[MVU_N_ERR_CASES] = {")
-    for e in ERROR_CASES:
-        out.append("    {" + ", ".join(map(str, e)) + "},")
-    out.append("};")
     return "\n".join(out) + "\n"
 
 
 def main(argv: list[str]) -> int:
-    header_path, vectors_path = argv[1], argv[2]
+    header_path, scenarios_path = argv[1], argv[2]
     n_random = int(argv[3]) if len(argv) > 3 else 200
     with open(header_path, "w", encoding="ascii") as f:
         f.write(c_header(firmware_cases()))
-    with open(vectors_path, "w", encoding="ascii") as f:
-        for case in unit_cases(n_random):
-            f.write(vector_line(case) + "\n")
+    with open(scenarios_path, "w", encoding="ascii") as f:
+        for sc in unit_scenarios(n_random):
+            f.write(scenario_block(sc))
     return 0
 
 

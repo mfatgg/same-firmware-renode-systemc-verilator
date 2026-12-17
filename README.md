@@ -6,41 +6,65 @@ One bare-metal RISC-V firmware image runs **unchanged** (same SHA-256) on
 
 1. a **Renode** virtual platform, with a custom accelerator modelled in **SystemC TLM-2.0** and co-simulated in a separate process;
 2. the same Renode platform, with the accelerator as **SystemVerilog RTL** compiled by **Verilator** and co-simulated through Renode's integration library;
-3. a full **RTL simulation** of the SoC (PicoRV32 CPU, SRAM, UART, accelerator) in **Verilator**, with a SystemVerilog testbench that decodes the UART line.
+3. a full **RTL simulation** of the SoC (PicoRV32 CPU, SRAM, UART, accelerator, AXI interconnect) in **Verilator**, with a SystemVerilog testbench that decodes the UART line.
 
-All three print the **same 453-byte console log, byte for byte**. `make ci` builds the firmware once, loads that one `fw.bin` into all three targets and compares the logs. (A different compiler gives a different binary: Ubuntu's `riscv64-unknown-elf-gcc` in CI produces another SHA-256 than the local Homebrew GCC, and the log is still identical.)
+All three print the **same 706-byte console log, byte for byte**. `make ci` builds the firmware once, loads that one `fw.bin` into all three targets and compares the logs. (A different compiler gives a different binary: Ubuntu's `riscv64-unknown-elf-gcc` in CI produces another SHA-256 than the local Homebrew GCC, and the log is still identical.)
 
-The device under test is a small int8 **matrix-vector unit (MVU)** with a DMA-style register interface, a digital stand-in for an in-memory-compute style accelerator. One spec ([spec/mvu.md](spec/mvu.md)), three implementations: a Python golden model, a SystemC TLM-2.0 model and SystemVerilog RTL. All three are checked against the same vectors.
+The device under test is a small int8 **matrix-vector unit (MVU)**, a digital stand-in for an in-memory-compute style accelerator. One spec ([spec/mvu.md](spec/mvu.md)), three implementations: a Python golden model, a SystemC TLM-2.0 model and SystemVerilog RTL, all checked against the same scenarios. Version 2 adds the parts where real designs go wrong:
 
-## What `make ci` checks (measured 2026-12-17, local run from a clean tree, 2 min 41 s)
+- a **descriptor chain** in memory with an OWN bit and write-back of a completion code;
+- **AXI4 INCR bursts** of up to 16 beats, split at **4 KB boundaries**;
+- **bus errors** (DECERR from the SoC's DMA window) with the failing burst's address in `ERR_ADDR`;
+- an **interrupt** with enable bits and write-1-to-clear status, served by a PicoRV32 interrupt handler;
+- **ABORT** of a running chain at the next descriptor boundary;
+- **random back-pressure** on every AXI channel in the RTL benches.
+
+[PROBLEMS.md](PROBLEMS.md) lists the 13 real problems hit on the way (a lost interrupt wakeup, a Renode CPU model that never wakes from `waitirq`, spurious interrupts from late deassertion, a loosely timed model that never sees ABORT, …), each with its cause, fix and the test that guards it.
+
+## What `make ci` checks (measured 2026-12-17, local run from a clean tree, 2 min 17 s)
 
 | Step | Result |
 |---|---|
-| Golden model unit tests (Python) | 7 tests pass |
-| Firmware build (rv32im, 3.1 KB) | SHA-256 `dc5d58f59cf85ac8…` |
-| Lint of own RTL (`verilator --lint-only -Wall`) | clean |
-| SystemC model, standalone TLM test (312 vector jobs, 7 error jobs, ID) | 320 checks, 0 failures |
-| SystemC negative control (planted sign bug) | 269 failing cases: the test catches it |
-| Renode + SystemC MVU, unchanged firmware (Robot Framework) | `RESULT: PASS 20/20` |
-| Renode + verilated MVU RTL, unchanged firmware (Robot Framework) | `RESULT: PASS 20/20` |
-| MVU RTL unit bench: 312 golden + 2,000 constrained-random jobs, 8 error jobs, random bus latency | 0 errors, 64/64 ROWS×COLS pairs covered, 35,338 bus beats |
-| RTL negative control (same planted bug) | 1,982 mismatches: the bench catches it |
-| Full SoC in Verilator, same firmware | `RESULT: PASS 20/20` in 99,952 cycles |
+| Golden model unit tests (Python) | 11 tests pass; 227 scenarios generated (per-case, chained, 200 random chains, 14 error cases) with the exact burst list each must produce |
+| Firmware build (rv32im, 7.5 KB, interrupt entry in `crt0.S`) | SHA-256 `197ee9dcc44b22e6…` |
+| Lint of own RTL (`verilator --lint-only -Wall`: MVU, AXI window, AXI-to-SRAM, SoC) | clean |
+| SystemC model, standalone TLM test: all 227 scenarios burst by burst, register semantics, abort | 1,374 checks, 0 failures; ABORT taken after 1 of 8 descriptors |
+| SystemC negative controls | planted sign bug: 20 failed checks; delay waited once per chain (`MVU_LAZY_SYNC`): "ABORT taken at a descriptor boundary" fails |
+| Renode + SystemC MVU, unchanged firmware (Robot Framework) | `RESULT: PASS 24/24` |
+| Renode + verilated MVU RTL, unchanged firmware (Robot Framework) | `RESULT: PASS 24/24` |
+| MVU RTL unit bench: 227 golden scenarios, 60 abort timings, 1,000 constrained-random chains near 4 KB boundaries, random AXI stalls and memory latency | 0 errors; 69,412 bus beats, 730 page splits; covergroups: 64/64 ROWS×COLS, all end states and error codes |
+| Mutation test: 6 planted RTL bugs (below) | 6 of 6 caught |
+| Full SoC in Verilator, same firmware | `RESULT: PASS 24/24` in 140,224 cycles |
+| Interrupt-wait variants on the SoC: sleeping wait / racy wait | same log / hangs, watchdog fires |
 | Console logs of the three runs | byte-identical |
-| Yosys synthesis for Xilinx 7-series (`synth_xilinx`, 16 KiB SRAM) | 2,394 LUTs, 1,394 FFs, 8 DSP48E1, 4 RAMB36E1, 223 CARRY4 |
-| Synthesized MVU netlist against the same unit bench | 0 errors |
-| Same `make ci` in a clean Ubuntu 24.04 container (Ubuntu's GCC, SystemC 2.3.4, Yosys 0.33; Verilator 5.054 from source) | green; logs identical; Yosys 0.33 maps to 2,372 LUTs (counts depend on the Yosys version) |
+| Yosys synthesis for Xilinx 7-series (`synth_xilinx`, 16 KiB SRAM) | 3,318 LUTs, 2,606 FFs, 8 DSP48E1, 4 RAMB36E1, 249 CARRY4 |
+| Synthesized MVU netlist against the same unit bench (coverage from bus observation only) | 0 errors |
 
-The firmware prints results and checksums only, never cycle counts, so the logs can be compared byte for byte. The `CYCLES` register differs between the model (an annotated estimate) and the RTL (measured), by design.
+The firmware prints results and invariants only, never cycle counts or anything that depends on timing, so the logs can be compared byte for byte. Example: the abort test prints "abort of a running chain ok" if the unit stopped at a descriptor boundary with consistent descriptors; how many jobs finished before the abort differs between targets and is not printed.
+
+### Mutation test (`make mvu-negative`)
+
+Each line is a real bug planted with a `define` in `rtl/mvu.sv`; the bench must fail on each.
+
+| Mutant | Bug | Caught by |
+|---|---|---|
+| `MVU_PLANTED_BUG` | vector bytes treated as unsigned | scoreboard: result mismatch |
+| `MUT_NO_4K_SPLIT` | bursts not split at 4 KB | SVA `a_ar_page`; with assertions off, the burst-sequence check ("10 bursts, expected 13") |
+| `MUT_W1C_CLEARS_ALL` | any STATUS write clears all bits | register test: "write 0 cleared DONE" |
+| `MUT_ABORT_IGNORED` | ABORT ignored | abort test: "abort after 0 cycles not taken" |
+| `MUT_ERRADDR_DESC` | ERR_ADDR shows the descriptor, not the failing burst | golden scenario `mat_bus_error` |
+| `MUT_OWN_IGNORED` | OWN bit not checked | golden scenario `not_owned` |
+
+The abort mutant first survived: the bench accepted "chain finished before ABORT" for every timing (PROBLEMS.md #13).
 
 ## What it does **not** show
 
 - **Synopsys VCS** is not used. Verilator is the open stand-in. Renode's DPI-based co-simulation layer also targets VCS and Questa, but that path was not run here.
-- **No UVM.** The unit bench is a plain class-and-task SystemVerilog bench (constrained random with `dist`, assertions, scoreboard, hand-counted coverage bins). No agents, sequences, RAL or factory.
+- **No UVM.** The unit bench is a plain class-and-task SystemVerilog bench (constrained random with `dist`, SVA, scoreboard, covergroups with a cross, mutation test). No agents, sequences, RAL or factory.
 - **No FPGA board run.** The synthesis numbers are from Yosys without place and route or timing. No bitstream was built or loaded.
-- **Not cycle-accurate between targets.** Renode is instruction-accurate; the SystemC model is loosely timed (LT) with an annotated delay.
-- **No interrupts.** The firmware polls `STATUS` (PicoRV32's IRQ scheme is non-standard).
-- **A toy accelerator.** 8×8 int8, single beats, no bursts, no bus-error detection.
+- **Not cycle-accurate between targets.** Renode is instruction-accurate; the SystemC model is loosely timed (LT) and synchronises once per descriptor.
+- **The sleeping interrupt wait runs on the RTL only.** Renode 1.17.1's PicoRV32 never wakes from `waitirq` (PROBLEMS.md #2), so the shared binary spins on a flag set by the interrupt handler.
+- **A small accelerator.** 8×8 int8, one outstanding burst, no caches, no MMU.
 - No commercial virtual-platform or emulation tooling of any kind.
 
 ## Run it
@@ -51,6 +75,8 @@ Needs: a RISC-V GCC (`riscv64-elf-` or `riscv64-unknown-elf-`), Verilator 5.054+
 make ci                       # everything, compares the three logs at the end
 make renode-test              # only the two Renode runs
 make soc-test logs-match      # full RTL SoC, then compare
+make mvu-test mvu-negative    # RTL unit bench and mutation test
+make renode-waitirq-repro     # minimal Renode waitirq repro (expected to fail on 1.17.1)
 ```
 
 On Ubuntu 24.04, `scripts/install-deps-ubuntu.sh` installs the toolchain (Verilator built from source). The GitHub Actions workflow in `.github/workflows/ci.yml` does the same.
@@ -59,23 +85,14 @@ On Ubuntu 24.04, `scripts/install-deps-ubuntu.sh` installs the toolchain (Verila
 
 | Path | What |
 |---|---|
-| `spec/` | MVU register spec, Python golden model and tests, vector generator |
-| `fw/` | firmware: startup, linker script, memory map, test program |
-| `systemc/` | MVU as a SystemC TLM-2.0 LT model; standalone test; Renode bridge executable |
-| `renode/` | platform descriptions (SystemC and RTL variants), script, Robot test |
-| `rtl/` | `mvu.sv`, `soc.sv`; vendored PicoRV32 and simpleuart (ISC) in `third_party/` |
-| `tb/` | `tb_mvu.sv` (class-based unit bench), `tb_soc.sv` (SoC bench with UART receiver) |
+| `spec/` | MVU spec (registers, descriptors, bursts, errors, interrupt, abort), Python golden model and tests, scenario generator |
+| `fw/` | firmware: startup with interrupt entry, linker script, memory map, test program |
+| `systemc/` | MVU as a SystemC TLM-2.0 LT model, DMA window; standalone test; Renode bridge executable |
+| `renode/` | platform descriptions (SystemC and RTL variants), script, Robot test, `waitirq` repro |
+| `rtl/` | `mvu.sv`, `axi_window.sv` (DECERR, random stalls), `axi_sram.sv`, `soc.sv`; vendored PicoRV32 and simpleuart (ISC) in `third_party/` |
+| `tb/` | `tb_mvu.sv` (class-based unit bench), `tb_soc.sv` (SoC bench with UART receiver and watchdog) |
 | `cosim/` | AXI shell around the MVU and the Verilator harness for Renode co-simulation |
 | `synth/` | Yosys scripts: 7-series resource counts, gate-level netlist for simulation |
-
-## Things learned on the way
-
-- **Renode 1.17.1's integration library does not build in Verilator socket mode.** A 2026-08 change gave `SocketCommunicationChannel::connect` a new signature, and `renode_bus.cpp` still calls the old one (reported upstream as renode/renode#1044). `cosim/renode-1044-connect.patch` fixes it in a private copy at build time.
-- Renode loads a co-simulation binary as a shared library unless the peripheral has an `address`; with it, Renode starts the executable and talks over sockets.
-- Verilator 5 solves `randomize()` constraints with an external SMT solver (`z3`) at run time. Without it, randomization fails at run time, not at build time.
-- Yosys' built-in SystemVerilog frontend rejects `return` in functions, `'{default: …}` patterns and `string` parameters; Yosys 0.33 (Ubuntu 24.04) also rejects `int'(…)` casts that Yosys 0.70 accepts. The RTL avoids them, so one source serves Verilator and both Yosys versions.
-- SystemC 2.3.x needs `SC_CURRENT_USER_MODULE` (or `SC_HAS_PROCESS`) for `SC_THREAD` in a hand-written constructor; 3.0 does not. Only a CI run on another distribution showed it.
-- In a loosely timed model, the DMA delay is accumulated and waited once. The firmware stays correct because it polls a status bit instead of counting time.
 
 ## Licences
 

@@ -69,8 +69,14 @@ module tb_soc;
         $finish;
     end
 
+    // Watchdog: a hung firmware (e.g. a lost interrupt wakeup) never writes the finisher.
     initial begin
-        #200ms;
-        $fatal(1, "tb_soc: global timeout");
+        longint limit = 50_000_000;
+        void'($value$plusargs("watchdog=%d", limit));
+        wait (rst_n);
+        while (cycles < limit) @(posedge clk);
+        $display("tb_soc: watchdog: no finisher write after %0d cycles", cycles);
+        if (log_fd != 0) $fclose(log_fd);
+        $fatal(1, "tb_soc: watchdog");
     end
 endmodule

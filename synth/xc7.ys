@@ -1,7 +1,7 @@
 # Synthesis-only check of the whole SoC for Xilinx 7-series (Zynq-7010 class).
 # No place and route, no timing, no board: resource counts only.
 read_verilog -DSYNTHESIS rtl/third_party/picorv32.v rtl/third_party/simpleuart.v
-read_verilog -sv -DSYNTHESIS rtl/mvu.sv rtl/soc.sv
+read_verilog -sv -DSYNTHESIS rtl/mvu.sv rtl/axi_window.sv rtl/axi_sram.sv rtl/soc.sv
 chparam -set SRAM_BYTES 16384 soc
 synth_xilinx -family xc7 -top soc -flatten
 stat

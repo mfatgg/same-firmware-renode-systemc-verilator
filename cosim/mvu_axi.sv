@@ -1,8 +1,11 @@
 // AXI shell around rtl/mvu.sv for co-simulation with Renode (Verilator).
 //
 // s_axil_*: AXI4-Lite subordinate for the registers (Renode drives it).
-// m_axi_*:  AXI4 manager for the MVU's DMA, single 32-bit beats, INCR, len 0
-//           (Renode answers it from its system bus).
+// m_axi_*:  AXI4 manager for the MVU's DMA: INCR bursts of up to 16 32-bit beats,
+//           never across 4 KB (Renode answers it from its system bus). axi_window
+//           sits in between and answers DECERR at and above 0x10000, because Renode
+//           reads unmapped addresses as 0 with a warning instead of a bus error.
+// irq:      MVU interrupt, level; sim_main.cpp forwards changes to Renode (GPIO 0).
 // Address and data of the AXI4-Lite side are 64 bits wide because Renode's
 // integration library accesses them through 64-bit pointers; only the low bits
 // are used. Reset is active high, as in Renode's verilated samples (INVERT_RESET).
@@ -66,24 +69,57 @@ module mvu_axi (
     input  logic [1:0]  m_axi_rresp,
     input  logic        m_axi_rlast,
     input  logic        m_axi_rvalid,
-    output logic        m_axi_rready
+    output logic        m_axi_rready,
+    output logic        irq
 );
     wire rst_n = !reset;
 
-    // ---- MVU core ---------------------------------------------------------------
+    // ---- MVU core and DMA window -----------------------------------------------
     logic        s_valid, s_ready;
     logic [7:0]  s_addr;
     logic [31:0] s_wdata, s_rdata;
     logic [3:0]  s_wstrb;
-    logic        m_valid, m_ready;
-    logic [31:0] m_addr, m_wdata, m_rdata;
-    logic [3:0]  m_wstrb;
+    logic a_arvalid, a_arready, a_rvalid, a_rready, a_rlast, a_awvalid, a_awready;
+    logic a_wvalid, a_wready, a_wlast, a_bvalid, a_bready;
+    logic [31:0] a_araddr, a_rdata, a_awaddr, a_wdata;
+    logic [7:0]  a_arlen, a_awlen;
+    logic [1:0]  a_rresp, a_bresp;
 
     mvu u_mvu (
         .clk(clock), .rst_n,
-        .s_valid, .s_addr, .s_wdata, .s_wstrb, .s_ready, .s_rdata,
-        .m_valid, .m_addr, .m_wdata, .m_wstrb, .m_ready, .m_rdata
+        .s_valid, .s_addr, .s_wdata, .s_wstrb, .s_ready, .s_rdata, .irq,
+        .m_arvalid(a_arvalid), .m_arready(a_arready), .m_araddr(a_araddr), .m_arlen(a_arlen),
+        .m_rvalid(a_rvalid), .m_rready(a_rready), .m_rdata(a_rdata), .m_rresp(a_rresp),
+        .m_rlast(a_rlast), .m_awvalid(a_awvalid), .m_awready(a_awready), .m_awaddr(a_awaddr),
+        .m_awlen(a_awlen), .m_wvalid(a_wvalid), .m_wready(a_wready), .m_wdata(a_wdata),
+        .m_wlast(a_wlast), .m_bvalid(a_bvalid), .m_bready(a_bready), .m_bresp(a_bresp)
     );
+
+    axi_window #(.LIMIT(32'h0001_0000), .STALL(0)) u_win (
+        .clk(clock), .rst_n,
+        .m_arvalid(a_arvalid), .m_arready(a_arready), .m_araddr(a_araddr), .m_arlen(a_arlen),
+        .m_rvalid(a_rvalid), .m_rready(a_rready), .m_rdata(a_rdata), .m_rresp(a_rresp),
+        .m_rlast(a_rlast), .m_awvalid(a_awvalid), .m_awready(a_awready), .m_awaddr(a_awaddr),
+        .m_awlen(a_awlen), .m_wvalid(a_wvalid), .m_wready(a_wready), .m_wdata(a_wdata),
+        .m_wlast(a_wlast), .m_bvalid(a_bvalid), .m_bready(a_bready), .m_bresp(a_bresp),
+        .s_arvalid(m_axi_arvalid), .s_arready(m_axi_arready), .s_araddr(m_axi_araddr),
+        .s_arlen(m_axi_arlen), .s_rvalid(m_axi_rvalid), .s_rready(m_axi_rready),
+        .s_rdata(m_axi_rdata), .s_rresp(m_axi_rresp), .s_rlast(m_axi_rlast),
+        .s_awvalid(m_axi_awvalid), .s_awready(m_axi_awready), .s_awaddr(m_axi_awaddr),
+        .s_awlen(m_axi_awlen), .s_wvalid(m_axi_wvalid), .s_wready(m_axi_wready),
+        .s_wdata(m_axi_wdata), .s_wlast(m_axi_wlast), .s_bvalid(m_axi_bvalid),
+        .s_bready(m_axi_bready), .s_bresp(m_axi_bresp)
+    );
+
+    // fixed AXI4 attributes: ID 0, 4-byte beats, INCR, normal access
+    assign m_axi_awid = '0;  assign m_axi_arid = '0;
+    assign m_axi_awsize = 3'd2;  assign m_axi_arsize = 3'd2;
+    assign m_axi_awburst = 2'b01;  assign m_axi_arburst = 2'b01;
+    assign m_axi_awlock = 1'b0;  assign m_axi_arlock = 1'b0;
+    assign m_axi_awcache = 4'b0011;  assign m_axi_arcache = 4'b0011;
+    assign m_axi_awprot = 3'b000;  assign m_axi_arprot = 3'b000;
+    assign m_axi_awqos = 4'b0;  assign m_axi_arqos = 4'b0;
+    assign m_axi_wstrb = 4'hF;
 
     // ---- AXI4-Lite subordinate -> MVU register port ------------------------------
     typedef enum logic [2:0] {S_IDLE, S_W, S_B, S_R} sstate_t;
@@ -130,64 +166,4 @@ module mvu_axi (
         end
     end
 
-    // ---- MVU DMA port -> AXI4 manager, one beat per request ----------------------
-    typedef enum logic [2:0] {M_IDLE, M_AW, M_W, M_B, M_AR, M_R, M_ACK} mstate_t;
-    mstate_t mst;
-    logic [31:0] m_rdata_q;
-
-    assign m_axi_awid    = 4'd0;
-    assign m_axi_awaddr  = m_addr;
-    assign m_axi_awlen   = 8'd0;
-    assign m_axi_awsize  = 3'd2;   // 4 bytes
-    assign m_axi_awburst = 2'b01;  // INCR
-    assign m_axi_awlock  = 1'b0;
-    assign m_axi_awcache = 4'b0;
-    assign m_axi_awprot  = 3'b0;
-    assign m_axi_awqos   = 4'b0;
-    assign m_axi_awvalid = mst == M_AW;
-    assign m_axi_wdata   = m_wdata;
-    assign m_axi_wstrb   = m_wstrb;
-    assign m_axi_wlast   = 1'b1;
-    assign m_axi_wvalid  = mst == M_W;
-    assign m_axi_bready  = mst == M_B;
-    assign m_axi_arid    = 4'd0;
-    assign m_axi_araddr  = m_addr;
-    assign m_axi_arlen   = 8'd0;
-    assign m_axi_arsize  = 3'd2;
-    assign m_axi_arburst = 2'b01;
-    assign m_axi_arlock  = 1'b0;
-    assign m_axi_arcache = 4'b0;
-    assign m_axi_arprot  = 3'b0;
-    assign m_axi_arqos   = 4'b0;
-    assign m_axi_arvalid = mst == M_AR;
-    assign m_axi_rready  = mst == M_R;
-
-    assign m_ready = mst == M_ACK;
-    assign m_rdata = m_rdata_q;
-
-    always_ff @(posedge clock) begin
-        if (reset) begin
-            mst       <= M_IDLE;
-            m_rdata_q <= '0;
-        end else begin
-            unique case (mst)
-                M_IDLE: if (m_valid) mst <= (m_wstrb != 4'b0) ? M_AW : M_AR;
-                M_AW:   if (m_axi_awready) mst <= M_W;
-                M_W:    if (m_axi_wready) mst <= M_B;
-                M_B:    if (m_axi_bvalid) mst <= M_ACK;
-                M_AR:   if (m_axi_arready) mst <= M_R;
-                M_R:    if (m_axi_rvalid) begin
-                    m_rdata_q <= m_axi_rdata;
-                    mst       <= M_ACK;
-                end
-                M_ACK:  mst <= M_IDLE;
-                default: mst <= M_IDLE;
-            endcase
-        end
-    end
-
-    // Inputs that carry no information for this design.
-    wire unused = &{1'b0, s_axil_awprot, s_axil_arprot, s_axil_awaddr[63:8], s_axil_araddr[63:8],
-                    s_axil_wdata[63:32], s_axil_wstrb[7:4], m_axi_bid, m_axi_bresp, m_axi_rid,
-                    m_axi_rresp, m_axi_rlast};
 endmodule
