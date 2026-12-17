@@ -15,7 +15,12 @@
 static RenodeAgent *agent = new RenodeAgent;
 static Vmvu_axi *top = new Vmvu_axi;
 
-static void eval() { top->eval(); }
+// Renode's library never calls handleInterrupts() itself: forward IRQ changes after
+// every evaluation of the model.
+static void eval() {
+  top->eval();
+  agent->handleInterrupts();
+}
 
 static void init_agent(RenodeAgent *a) {
   AxiLite *regs = new AxiLite();
@@ -88,6 +93,7 @@ static void init_agent(RenodeAgent *a) {
 
   a->addBus(regs);
   a->addBus(dma);
+  a->registerInterrupt(&top->irq, 0);  // GPIO 0 -> cpu@4 in renode/soc_rtl.repl
 }
 
 // Needed by the library for the native (shared library) mode.
