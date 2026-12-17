@@ -1,5 +1,7 @@
 # One firmware binary, three simulation targets
 
+[![ci](https://github.com/mfatgg/same-firmware-renode-systemc-verilator/actions/workflows/ci.yml/badge.svg)](https://github.com/mfatgg/same-firmware-renode-systemc-verilator/actions/workflows/ci.yml)
+
 One bare-metal RISC-V firmware image runs **unchanged** (same SHA-256) on
 
 1. a **Renode** virtual platform, with a custom accelerator modelled in **SystemC TLM-2.0** and co-simulated in a separate process;
