@@ -11,11 +11,13 @@ SYSTEMC_HOME ?= $(shell brew --prefix systemc 2>/dev/null || echo /usr)
 VERILATOR ?= verilator
 HOST_CXX ?= c++
 
+# bash for `set -o pipefail`: a bench piped into grep must still fail the target.
+SHELL := /bin/bash
 B := build
 CFLAGS := -march=rv32im -mabi=ilp32 -O2 -g -ffreestanding -nostdlib -nostartfiles \
           -Wall -Wextra -Werror -Ifw -I$(B) -T fw/link.ld
 
-.PHONY: all fw golden lint systemc systemc-negative renode-test mvu-test mvu-negative soc-test \
+.PHONY: all fw golden lint systemc systemc-negative renode-test mvu-test window-test mvu-negative soc-test \
         logs-match synth mvu-gatelevel cosim irq-variants renode-waitirq-repro ci clean
 all: ci
 
@@ -97,7 +99,7 @@ MUTANTS := MVU_PLANTED_BUG MUT_NO_4K_SPLIT MUT_W1C_CLEARS_ALL MUT_ABORT_IGNORED 
 mvu-test: $(B)/mvu_scenarios.txt
 	$(VERILATOR) $(VFLAGS) --top-module tb_mvu -Mdir $(B)/obj_mvu $(MVU_RTL) tb/tb_mvu.sv \
 	      -o tb_mvu > $(B)/verilate-mvu.log 2>&1 || (cat $(B)/verilate-mvu.log; false)
-	$(B)/obj_mvu/tb_mvu +scenarios=$(B)/mvu_scenarios.txt +random=1000 | grep TB_MVU
+	set -o pipefail; $(B)/obj_mvu/tb_mvu +scenarios=$(B)/mvu_scenarios.txt +random=1000 | grep TB_MVU
 
 # Mutation test: every planted bug (rtl/mvu.sv, MUT_*) must make the bench fail.
 mvu-negative: $(B)/mvu_scenarios.txt
@@ -111,6 +113,12 @@ mvu-negative: $(B)/mvu_scenarios.txt
 	done
 
 # Lint our own RTL strictly (PicoRV32's own style warnings are not ours to fix).
+# AXI window alone: several bursts outstanding, errors mixed in, random stalls.
+window-test:
+	$(VERILATOR) $(VFLAGS) --top-module tb_window -Mdir $(B)/obj_window rtl/axi_window.sv rtl/axi_sram.sv \
+	      tb/tb_window.sv -o tb_window > $(B)/verilate-window.log 2>&1 || (cat $(B)/verilate-window.log; false)
+	set -o pipefail; $(B)/obj_window/tb_window | grep TB_WINDOW
+
 lint:
 	@if $(VERILATOR) --lint-only -Wall --timing --top-module soc $(RTL3P) $(MVU_RTL) rtl/soc.sv 2>&1 \
 	      | grep -E '^%(Warning|Error).*rtl/(soc|mvu|axi_[a-z]+)\.sv'; then exit 1; fi
@@ -136,7 +144,7 @@ $(B)/fw_racy.hex: fw/crt0.S fw/main.c fw/platform.h fw/link.ld $(B)/vectors.h
 	$(PYTHON) fw/bin2hex.py $(B)/fw_racy.bin $@
 
 irq-variants: soc-test $(B)/fw_sleep.hex $(B)/fw_racy.hex
-	$(B)/obj_soc/tb_soc +firmware=$(B)/fw_sleep.hex +uartlog=$(B)/rtl-sleep.log | grep tb_soc
+	set -o pipefail; $(B)/obj_soc/tb_soc +firmware=$(B)/fw_sleep.hex +uartlog=$(B)/rtl-sleep.log | grep tb_soc
 	cmp $(B)/rtl-sleep.log $(B)/rtl.log
 	! $(B)/obj_soc/tb_soc +firmware=$(B)/fw_racy.hex +uartlog=$(B)/rtl-racy.log \
 	      +watchdog=3000000 > $(B)/racy-negative.log 2>&1
@@ -172,9 +180,9 @@ mvu-gatelevel: $(B)/mvu_scenarios.txt
 	$(VERILATOR) --binary --timing -Wno-fatal -Wno-lint -Wno-style -O2 -j 4 --top-module tb_mvu \
 	      -Mdir $(B)/obj_mvu_gl $(B)/mvu_netlist.v rtl/axi_window.sv rtl/axi_sram.sv tb/tb_mvu.sv \
 	      -o tb_mvu > $(B)/verilate-mvu-gl.log 2>&1 || (tail -20 $(B)/verilate-mvu-gl.log; false)
-	$(B)/obj_mvu_gl/tb_mvu +scenarios=$(B)/mvu_scenarios.txt +random=100 | grep TB_MVU
+	set -o pipefail; $(B)/obj_mvu_gl/tb_mvu +scenarios=$(B)/mvu_scenarios.txt +random=100 | grep TB_MVU
 
-ci: golden fw lint systemc systemc-negative renode-test mvu-test mvu-negative soc-test irq-variants logs-match \
+ci: golden fw lint systemc systemc-negative renode-test mvu-test window-test mvu-negative soc-test irq-variants logs-match \
     synth mvu-gatelevel
 
 clean:

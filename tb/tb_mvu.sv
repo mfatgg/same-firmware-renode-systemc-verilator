@@ -147,9 +147,10 @@ module tb_mvu;
         if (errors <= 20) $display("ERROR: %s", msg);
     endtask
 
-    task automatic reg_write(input logic [7:0] a, input logic [31:0] d);
+    task automatic reg_write(input logic [7:0] a, input logic [31:0] d,
+                             input logic [3:0] strb = 4'hF);
         @(negedge clk);
-        s_valid = 1; s_addr = a; s_wdata = d; s_wstrb = 4'hF;
+        s_valid = 1; s_addr = a; s_wdata = d; s_wstrb = strb;
         @(negedge clk);
         s_valid = 0; s_wstrb = 0;
     endtask
@@ -198,13 +199,21 @@ module tb_mvu;
                     for (int i = 0; i < MEM_WORDS; i++) begin mem[i] = 0; expect_mem[i] = 0; end
                     exp_bursts.delete();
                 end
-                "M": begin n = $sscanf(line, "M %h %h", a, w); mem[a[15:2]] = w; end
+                "M": begin
+                    n = $sscanf(line, "M %h %h", a, w);
+                    if (a >= 4 * MEM_WORDS) fail($sformatf("scenario %s: M at %h outside the bench memory", name, a));
+                    mem[a[15:2]] = w;
+                end
                 "B": begin
                     n = $sscanf(line, "B %s %h %d", kind, a, beats);
                     exp_bursts.push_back($sformatf("%s %08x %0d", kind, a, beats));
                 end
                 "E": n = $sscanf(line, "E %h %d %h %d", exp_st, code, exp_addr, dcount);
-                "C": begin n = $sscanf(line, "C %h %h", a, w); expect_mem[a[15:2]] = w; end
+                "C": begin
+                    n = $sscanf(line, "C %h %h", a, w);
+                    if (a >= 4 * MEM_WORDS) fail($sformatf("scenario %s: C at %h outside the bench memory", name, a));
+                    expect_mem[a[15:2]] = w;
+                end
                 "X": begin
                     bursts.delete();
                     reg_write(A_IRQ_EN, $urandom_range(0, 1) ? 32'hE : 32'h0);
@@ -264,6 +273,12 @@ module tb_mvu;
         reg_read(A_IRQ_EN, v);
         if (v != 32'hE) fail($sformatf("IRQ_EN reads %h, expected e", v));
         reg_write(A_DESC, 32'h100);
+        // 32-bit access only: byte and halfword stores are ignored
+        reg_write(A_DESC, 32'h0101_0101, 4'h1);
+        reg_write(A_CTRL, 32'h0101_0101, 4'h3);
+        reg_read(A_DESC, v);
+        reg_read(A_STATUS, st);
+        if (v != 32'h100 || st != 0) fail($sformatf("partial write took effect: DESC %h STATUS %h", v, st));
         reg_write(A_CTRL, 32'h2);  // ABORT while idle: ignored
         reg_write(A_CTRL, 32'h1);
         reg_write(A_CTRL, 32'h1);  // START while busy: ignored
@@ -426,7 +441,10 @@ module tb_mvu;
         do_reset();
         register_tests();
         if ($value$plusargs("scenarios=%s", path)) run_scenarios(path);
-        for (int d = 0; d < 60; d++) abort_test(d * 7);
+        // from "abort right after START" to "abort after the chain is done"
+        for (int d = 0; d < 300; d++) abort_test(d * 7);
+        if (n_aborted == 0 || n_aborted == n_abort)
+            fail($sformatf("abort sweep: %0d of %0d aborted, both outcomes needed", n_aborted, n_abort));
         for (int i = 0; i < n_random; i++) random_chain();
         $display("TB_MVU: %0d golden scenarios, %0d abort runs (%0d aborted), %0d random chains, %0d bus beats, %0d page splits",
                  n_scen, n_abort, n_aborted, n_rand, n_beats, n_splits);

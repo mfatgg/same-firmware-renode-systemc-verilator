@@ -19,25 +19,26 @@ The device under test is a small int8 **matrix-vector unit (MVU)**, a digital st
 - **ABORT** of a running chain at the next descriptor boundary;
 - **random back-pressure** on every AXI channel in the RTL benches.
 
-[PROBLEMS.md](PROBLEMS.md) lists the 13 real problems hit on the way (a lost interrupt wakeup, a Renode CPU model that never wakes from `waitirq`, spurious interrupts from late deassertion, a loosely timed model that never sees ABORT, …), each with its cause, fix and the test that guards it.
+[PROBLEMS.md](PROBLEMS.md) lists the 18 real problems hit on the way (a lost interrupt wakeup, a Renode CPU model that never wakes from `waitirq`, spurious interrupts from late deassertion, a loosely timed model that never sees ABORT, …), each with its cause, fix and the test that guards it.
 
-## What `make ci` checks (measured 2026-12-17, local run from a clean tree, 2 min 17 s)
+## What `make ci` checks (measured 2026-12-20, local run from a clean tree, 2 min 41 s)
 
 | Step | Result |
 |---|---|
-| Golden model unit tests (Python) | 11 tests pass; 227 scenarios generated (per-case, chained, 200 random chains, 14 error cases) with the exact burst list each must produce |
+| Golden model unit tests (Python) | 11 tests pass; 231 scenarios generated (per-case, chained, 200 random chains, 18 error and 4 KB-split cases) with the exact burst list each must produce |
 | Firmware build (rv32im, 7.5 KB, interrupt entry in `crt0.S`) | SHA-256 `197ee9dcc44b22e6…` |
 | Lint of own RTL (`verilator --lint-only -Wall`: MVU, AXI window, AXI-to-SRAM, SoC) | clean |
-| SystemC model, standalone TLM test: all 227 scenarios burst by burst, register semantics, abort | 1,374 checks, 0 failures; ABORT taken after 1 of 8 descriptors |
+| SystemC model, standalone TLM test: all 231 scenarios burst by burst, register semantics (incl. ignored partial writes), abort | 1,399 checks, 0 failures; ABORT taken after 1 of 8 descriptors |
 | SystemC negative controls | planted sign bug: 20 failed checks; delay waited once per chain (`MVU_LAZY_SYNC`): "ABORT taken at a descriptor boundary" fails |
 | Renode + SystemC MVU, unchanged firmware (Robot Framework) | `RESULT: PASS 24/24` |
 | Renode + verilated MVU RTL, unchanged firmware (Robot Framework) | `RESULT: PASS 24/24` |
-| MVU RTL unit bench: 227 golden scenarios, 60 abort timings, 1,000 constrained-random chains near 4 KB boundaries, random AXI stalls and memory latency | 0 errors; 69,412 bus beats, 730 page splits; covergroups: 64/64 ROWS×COLS, all end states and error codes |
+| MVU RTL unit bench: 231 golden scenarios, 300 abort timings (from right after START to after the end of the chain), 1,000 constrained-random chains near 4 KB boundaries, random AXI stalls and memory latency | 0 errors; 200 of 300 aborts taken, 100 too late and ignored; 123,986 bus beats, 721 page splits; covergroups: 64/64 ROWS×COLS, all end states and error codes |
+| AXI window unit bench (`tb/tb_window.sv`): 2,000 reads and 2,000 writes, a quarter of them to addresses above the window, up to 3 outstanding per direction, random stalls | 0 errors: response order, DECERR, RLAST, read data, final memory |
 | Mutation test: 6 planted RTL bugs (below) | 6 of 6 caught |
 | Full SoC in Verilator, same firmware | `RESULT: PASS 24/24` in 140,224 cycles |
 | Interrupt-wait variants on the SoC: sleeping wait / racy wait | same log / hangs, watchdog fires |
 | Console logs of the three runs | byte-identical |
-| Yosys synthesis for Xilinx 7-series (`synth_xilinx`, 16 KiB SRAM) | 3,318 LUTs, 2,606 FFs, 8 DSP48E1, 4 RAMB36E1, 249 CARRY4 |
+| Yosys synthesis for Xilinx 7-series (`synth_xilinx`, 16 KiB SRAM; Yosys 0.72) | 3,216 LUTs, 2,584 FFs, 8 DSP48E1, 4 RAMB36E1, 251 CARRY4 |
 | Synthesized MVU netlist against the same unit bench (coverage from bus observation only) | 0 errors |
 
 The firmware prints results and invariants only, never cycle counts or anything that depends on timing, so the logs can be compared byte for byte. Example: the abort test prints "abort of a running chain ok" if the unit stopped at a descriptor boundary with consistent descriptors; how many jobs finished before the abort differs between targets and is not printed.
@@ -56,6 +57,10 @@ Each line is a real bug planted with a `define` in `rtl/mvu.sv`; the bench must 
 | `MUT_OWN_IGNORED` | OWN bit not checked | golden scenario `not_owned` |
 
 The abort mutant first survived: the bench accepted "chain finished before ABORT" for every timing (PROBLEMS.md #13).
+
+### v0.3: an independent review
+
+A second review of v0.2 read the code without my test results. It found no bug on a path the SoC runs, and one real bug off it: the AXI window reordered responses, and could drop a write response, as soon as more than one burst was outstanding. The MVU never does that, so no test could see it. `tb/tb_window.sv` now drives the window with several bursts in flight and fails on v0.2's window. The review also found weak spots in the tests (an abort sweep that never reached "too late", an assertion that restated the RTL, silent address wrap in the bench) and three small RTL/model mismatches. While fixing them I found one more: `make` passed a failing bench, because its output went through `grep`. A Yosys update also needed a workaround. All are fixed; see [PROBLEMS.md](PROBLEMS.md) #14–18.
 
 ## What it does **not** show
 

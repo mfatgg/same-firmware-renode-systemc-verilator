@@ -3,5 +3,9 @@
 read_verilog -DSYNTHESIS rtl/third_party/picorv32.v rtl/third_party/simpleuart.v
 read_verilog -sv -DSYNTHESIS rtl/mvu.sv rtl/axi_window.sv rtl/axi_sram.sv rtl/soc.sv
 chparam -set SRAM_BYTES 16384 soc
+# Yosys 0.72 aborts (kernel/consteval.h:136) when it extracts PicoRV32's mem_wordsize as
+# an FSM; 0.33 and 0.70 do not. Keep it a plain register (same function, any version).
+hierarchy -top soc
+setattr -set fsm_encoding "none" */w:mem_wordsize
 synth_xilinx -family xc7 -top soc -flatten
 stat

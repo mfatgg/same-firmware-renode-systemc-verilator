@@ -60,8 +60,17 @@ void Mvu::b_transport(tlm::tlm_generic_payload &trans, sc_core::sc_time &delay) 
     value = read_reg(offset);
     std::memcpy(trans.get_data_ptr(), &value, 4);
   } else if (trans.is_write()) {
-    std::memcpy(&value, trans.get_data_ptr(), 4);
-    write_reg(offset, value);
+    // 32-bit access only: a write with fewer than four byte lanes enabled is ignored
+    const unsigned char *be = trans.get_byte_enable_ptr();
+    const unsigned be_len = trans.get_byte_enable_length();
+    bool full = true;
+    for (unsigned i = 0; be != nullptr && i < 4; ++i) {
+      full = full && be[i % be_len] == TLM_BYTE_ENABLED;
+    }
+    if (full) {
+      std::memcpy(&value, trans.get_data_ptr(), 4);
+      write_reg(offset, value);
+    }
   }
   trans.set_response_status(tlm::TLM_OK_RESPONSE);
 }
@@ -88,6 +97,7 @@ void Mvu::write_reg(uint32_t offset, uint32_t value) {
       status_ = kBusy;  // clears DONE, ERR, ABORTED
       err_code_ = err_addr_ = done_count_ = cycles_ = 0;
       abort_req_ = false;
+      start_desc_ = desc_addr_;  // START latches DESC_ADDR (spec)
       start_event_.notify(sc_core::SC_ZERO_TIME);
     } else if ((value & 2u) && busy) {
       abort_req_ = true;  // taken at the next descriptor boundary
@@ -183,7 +193,7 @@ bool Mvu::run_descriptor(uint32_t d, uint32_t &next, sc_core::sc_time &delay) {
 
 void Mvu::run_chain() {
   sc_core::sc_time delay = sc_core::SC_ZERO_TIME;
-  uint32_t d = desc_addr_, end = 0;
+  uint32_t d = start_desc_, end = 0;
   while (end == 0) {
     if (abort_req_) {
       end = kAborted;

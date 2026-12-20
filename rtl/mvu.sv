@@ -78,7 +78,8 @@ module mvu (
 
     // ---- register port ------------------------------------------------------------------
     assign s_ready = s_valid;
-    wire wr = s_valid && |s_wstrb;
+    // 32-bit access only: a store with fewer than four byte lanes is ignored (spec)
+    wire wr = s_valid && s_wstrb == 4'hF;
     wire [3:0] status = {st_aborted, st_err, st_done, busy};
 
     always_comb begin
@@ -388,7 +389,14 @@ module mvu (
                     state     <= WB_WRITE;
                 end
                 WB_WRITE: if (x_done) begin
-                    if (pend_fail) begin
+                    if (x_err && !pend_fail) begin
+                        // the write-back itself failed (D was just read, so not reachable
+                        // with the SoC's window; kept equal to the SystemC model)
+                        st_err   <= 1'b1;
+                        err_code <= E_BUS;
+                        err_addr <= x_err_addr;
+                        state    <= IDLE;
+                    end else if (pend_fail) begin
                         st_err <= 1'b1;
                         state  <= IDLE;
                     end else begin
@@ -429,9 +437,27 @@ module mvu (
     // No bus traffic while idle; one transaction at a time.
     a_idle_quiet: assert property (@(posedge clk) disable iff (!rst_n)
         !busy |-> !m_arvalid && !m_awvalid && !m_wvalid);
-    a_one_txn: assert property (@(posedge clk) disable iff (!rst_n) !(m_arvalid && m_awvalid));
-    // The interrupt follows STATUS and IRQ_EN.
-    a_irq: assert property (@(posedge clk) disable iff (!rst_n) irq == |(status[3:1] & irq_en[3:1]));
+    // One transaction in flight: no new request while a read or write response is open.
+    logic sva_rd_open, sva_wr_open;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            sva_rd_open <= 1'b0;
+            sva_wr_open <= 1'b0;
+        end else begin
+            if (m_arvalid && m_arready) sva_rd_open <= 1'b1;
+            else if (m_rvalid && m_rready && m_rlast) sva_rd_open <= 1'b0;
+            if (m_awvalid && m_awready) sva_wr_open <= 1'b1;
+            else if (m_bvalid && m_bready) sva_wr_open <= 1'b0;
+        end
+    end
+    a_one_txn: assert property (@(posedge clk) disable iff (!rst_n)
+        (m_arvalid || m_awvalid) |-> !sva_rd_open && !sva_wr_open && !(m_arvalid && m_awvalid));
+    // Write-1-to-clear: writing all three end bits while idle clears the interrupt.
+    a_irq_w1c: assert property (@(posedge clk) disable iff (!rst_n)
+        wr && s_addr == A_STATUS && s_wdata[3:1] == 3'b111 && !busy |=> !irq);
+    // An interrupt is raised only by the end of a run or by a write to IRQ_EN.
+    a_irq_source: assert property (@(posedge clk) disable iff (!rst_n)
+        $rose(irq) |-> $past(busy) || $past(wr && s_addr == A_IRQ_EN));
     // At most one of DONE / ERR / ABORTED after a run.
     a_one_end: assert property (@(posedge clk) disable iff (!rst_n)
         $onehot0({st_done, st_err, st_aborted}));

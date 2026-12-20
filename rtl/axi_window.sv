@@ -8,6 +8,12 @@
 //    STALL = 1 each slice also refuses to take data on pseudo-random cycles (16-bit
 //    LFSR), so the manager sees random READY stalls and the subordinate random VALID
 //    gaps. The slices keep the AXI rule that VALID, once raised, stays until READY.
+// 3. Ordering: there are no IDs, so every response must come back in request order.
+//    A DECERR is produced here and the good responses come from the subordinate, so an
+//    error burst is decoded only when no forwarded burst of the same direction is still
+//    open (rd_out / wr_out count them) and no earlier error B is waiting. Good bursts
+//    behind an error wait until its responses are out (rerr_active, berr_pending).
+//    Several bursts may be outstanding; tb/tb_window.sv checks the order with stalls.
 // W beats are forwarded only after their AW has been decoded.
 module axi_window #(
     parameter logic [31:0] LIMIT = 32'h0001_0000,
@@ -110,11 +116,27 @@ module axi_window #(
     wire ar_bad = d_araddr >= LIMIT;
     wire aw_bad = d_awaddr >= LIMIT;
 
+    // forwarded bursts whose last response has not yet come back from the subordinate
+    logic [3:0] rd_out, wr_out;
+    wire s_ar_hs = s_arvalid && s_arready;
+    wire s_r_end = s_rvalid && s_rready && s_rlast;
+    wire s_aw_hs = s_awvalid && s_awready;
+    wire s_b_hs  = s_bvalid && s_bready;
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            rd_out <= '0;
+            wr_out <= '0;
+        end else begin
+            rd_out <= rd_out + {3'b0, s_ar_hs} - {3'b0, s_r_end};
+            wr_out <= wr_out + {3'b0, s_aw_hs} - {3'b0, s_b_hs};
+        end
+    end
+
     // read address
-    assign s_arvalid = d_arvalid && !ar_bad && !rerr_active;
+    assign s_arvalid = d_arvalid && !ar_bad && !rerr_active && rd_out != 4'hF;
     assign s_araddr  = d_araddr;
     assign s_arlen   = d_arlen;
-    assign d_arready = ar_bad ? !rerr_active : (s_arready && !rerr_active);
+    assign d_arready = ar_bad ? (!rerr_active && rd_out == 0) : (s_arready && s_arvalid);
 
     // read data: error generator or subordinate
     assign rin_valid = rerr_active ? 1'b1 : s_rvalid;
@@ -122,10 +144,10 @@ module axi_window #(
     assign s_rready  = !rerr_active && r_in_ready;
 
     // write address
-    assign s_awvalid = d_awvalid && !aw_bad && !w_open;
+    assign s_awvalid = d_awvalid && !aw_bad && !w_open && !berr_pending && wr_out != 4'hF;
     assign s_awaddr  = d_awaddr;
     assign s_awlen   = d_awlen;
-    assign d_awready = !w_open && (aw_bad ? 1'b1 : s_awready);
+    assign d_awready = aw_bad ? (!w_open && !berr_pending && wr_out == 0) : (s_awready && s_awvalid);
 
     // write data: only after the AW of the burst was decoded
     assign s_wvalid = w_full && w_open && !werr_active;

@@ -59,7 +59,7 @@ private:
 
   sc_core::sc_time clock_period_;
   sc_core::sc_event start_event_, irq_event_;
-  uint32_t status_ = 0, irq_en_ = 0, desc_addr_ = 0, err_code_ = 0, err_addr_ = 0;
+  uint32_t status_ = 0, irq_en_ = 0, desc_addr_ = 0, start_desc_ = 0, err_code_ = 0, err_addr_ = 0;
   uint32_t done_count_ = 0, cycles_ = 0;
   bool abort_req_ = false;
 };

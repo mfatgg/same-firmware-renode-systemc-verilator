@@ -37,6 +37,9 @@ cleared, the dims stay, the code says how it ended (0 = ok).
 
 ## Registers (base 0x0400_0000, 32-bit access only)
 
+A write with fewer than four byte lanes is ignored. START latches DESC_ADDR: a later
+write to DESC_ADDR does not change the running chain.
+
 | Offset | Name | Access | Bits |
 |---|---|---|---|
 | 0x00 | ID | RO | `0x4D56_5502` ("MVU", version 2) |
@@ -74,12 +77,16 @@ START latches DESC_ADDR into the current pointer D and sets BUSY. Then, per desc
 10. NEXT = 0: set DONE, stop. Else D = NEXT, go to 1.
 
 Errors in steps 5–8 also write CTL back with their code (the descriptor itself is
-readable). Errors in steps 2–4 write nothing. Every error sets ERR (not DONE) and stops
+readable). Errors in steps 2–4 write nothing. If the CTL write-back itself gets a bus
+error (not possible with the SoC's window, as D was just read), the chain stops with
+BUS_ERROR, ERR_ADDR = D, and DONE_COUNT is not incremented. Every error sets ERR (not DONE) and stops
 the chain; BUSY drops at the same time as the final STATUS bit is set.
 
 ## Bus rules (AXI4 manager in the RTL; the same rules in the model)
 
-- INCR bursts of 32-bit beats, at most 16 beats, one transaction in flight.
+- INCR bursts of 32-bit beats, at most 16 beats, one transaction in flight (an RTL
+  assertion checks it). The SoC's AXI window itself keeps response order with several
+  bursts outstanding (`tb/tb_window.sv`).
 - A burst never crosses a 4 KB boundary: an access that would is split into two bursts
   at the boundary. The split is visible in ERR_ADDR when the second half fails.
 - The DMA reaches the SRAM (0x0000_0000 – 0x0000_FFFF). The interconnect answers any

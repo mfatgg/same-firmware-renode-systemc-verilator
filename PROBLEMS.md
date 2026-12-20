@@ -133,3 +133,67 @@ All were found by running the code, not by reading about them.
 - **Fix:** for delays shorter than a single job, ABORT must be taken. The bench
   reports how many abort runs really aborted.
 - **Test:** `make mvu-negative` (all six mutants must fail).
+
+## Found by a second review (v0.3)
+
+A fresh review of v0.2 found no bug on any path the SoC runs. It found the problems
+below, which no test of v0.2 could see.
+
+### 14. The AXI window reordered responses with more than one burst outstanding
+- **Seen:** in a new bench (`tb/tb_window.sv`), a good 4-beat read followed at once by
+  a read above the limit: the DECERR beat came back first. The same for writes: the
+  error B overtook the OKAY B of an earlier write. Three error writes in a row while
+  BREADY was low gave only two B responses.
+- **Cause:** the window answers errors itself and gets good responses from the SRAM,
+  and it did not track what was still open. Without IDs, AXI requires responses in
+  request order. A single `berr_pending` bit could not hold two error responses.
+- **Why no test saw it:** the MVU keeps one transaction in flight, so the SoC never
+  had a second burst outstanding.
+- **Fix:** count the forwarded bursts still open per direction. An error burst is
+  decoded only when that count is 0 and no error B is waiting.
+- **Test:** `make window-test`: 2,000 reads and 2,000 writes, a quarter of them
+  errors, up to three outstanding per direction, random stalls on both sides; it checks
+  order, response codes, read data and final memory. The v0.2 window fails it.
+
+### 15. Tests that were weaker than they looked
+- The abort sweep only used delays at which ABORT is always taken, so "ABORT too late
+  is ignored" never ran. It now goes past the end of the chain and needs both outcomes.
+- The interrupt assertion restated the RTL assignment and could not fail. It is
+  replaced by two that can: W1C of all end bits clears the line, and the line only
+  rises at the end of a run or on an IRQ_EN write. "One transaction in flight" now
+  checks open responses, not just AR and AW at the same time.
+- The bench silently wrapped scenario addresses at or above 64 KiB onto low memory.
+  It now fails on them.
+- No scenario split a descriptor fetch or a DST write at 4 KB with an error in the
+  second half. Four new scenarios cover descriptor, DST and vector splits.
+- The random layout could step back over the previous object when it forced a 4 KB
+  crossing (no seed in use did this).
+
+### 16. Small mismatches between RTL and model
+- START latches DESC_ADDR in the RTL. The model read it one delta cycle later. It now
+  latches too.
+- The RTL took any store with a byte lane set as a full write, so a byte store to CTRL
+  could start the unit; the model rejected it. Both now ignore partial writes, and the
+  spec says so.
+- A failed CTL write-back (unreachable in this SoC) ended differently in RTL and model.
+  Both now stop with BUS_ERROR at D.
+
+### 17. `make` passed a failing bench
+- **Seen:** while fixing #16, the unit bench printed `TB_MVU: FAIL (5 errors)` and
+  `make ci` still ended with exit code 0.
+- **Cause:** the recipe was `tb_mvu ... | grep TB_MVU`. The bench exits with an error
+  code, but a pipeline returns the exit code of its last command, `grep`.
+- **Fix:** `SHELL := /bin/bash` and `set -o pipefail` on each bench line (not globally:
+  the lint recipe relies on Verilator's own non-zero exit being ignored). The window
+  bench now also ends with `$fatal` on failure.
+- **Test:** `make mvu-test` built with a mutant now fails (checked once by hand).
+
+### 18. Yosys 0.72 aborts on PicoRV32
+- **Seen:** after a Yosys update from 0.70 to 0.72, `make synth` stopped with
+  `Assert 'cell->hasPort(ID::Y)' failed in kernel/consteval.h:136`, also on the
+  unchanged v0.2 sources.
+- **Cause:** the FSM extraction of PicoRV32's `mem_wordsize` register.
+- **Fix:** `setattr -set fsm_encoding "none"` on that register before `synth_xilinx`,
+  which keeps it a plain register. Function unchanged; resource counts moved slightly
+  (3,216 LUTs in v0.3 against 3,318 in v0.2 with Yosys 0.70; the share of each cause
+  was not measured).

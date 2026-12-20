@@ -238,6 +238,8 @@ class _Layout:
         self.cursor += 4 * self.rng.randint(0, 8)
         if cross_page and nwords > 1:
             boundary = (self.cursor // PAGE + 1) * PAGE
+            if boundary - 4 * (nwords - 1) < self.cursor:
+                boundary += PAGE  # stepping back would overlap the previous object
             self.cursor = boundary - 4 * self.rng.randint(1, nwords - 1)
         addr = self.cursor
         self.cursor += 4 * nwords
@@ -304,6 +306,17 @@ def error_scenarios(seed: int = 11) -> list[Scenario]:
         _patched(_patched(base, "mat_split_second_half", 2, 0, ctl(8, 8)),
                  "mat_split_second_half", 2, 1, DMA_LIMIT - 8),
     ]
+    out.append(_patched(_patched(base, "dst_split_second_half", 2, 0, ctl(4, 6)),
+                        "dst_split_second_half", 2, 3, DMA_LIMIT - 8))
+    out.append(_patched(base, "vec_split", 2, 2, 0x4FFC))
+    m = dict(base.mem); d1 = m[base.desc + 16]
+    for k in range(4): m[0xFFF0 + 4 * k] = m.get(d1 + 4 * k, 0)
+    m[base.desc + 16] = 0xFFF0
+    out.append(Scenario("desc_split_second_half", base.desc, m))
+    m2 = dict(base.mem)
+    for k in range(5): m2[0xFFC + 4 * k] = m2.get(d1 + 4 * k, 0)
+    m2[base.desc + 16] = 0xFFC
+    out.append(Scenario("desc_split_ok", base.desc, m2))
     out.append(Scenario("first_desc_bus_error", 0x3_0000, {}))
     out.append(Scenario("first_desc_misaligned", base.desc + 2, dict(base.mem)))
     return out

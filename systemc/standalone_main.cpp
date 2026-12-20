@@ -109,8 +109,13 @@ struct Tester : sc_core::sc_module {
     SC_THREAD(main);
   }
 
-  uint32_t access(bool write, uint32_t offset, uint32_t value = 0) {
+  uint32_t access(bool write, uint32_t offset, uint32_t value = 0,
+                  unsigned char *byte_enable = nullptr) {
     tlm::tlm_generic_payload t;
+    if (byte_enable != nullptr) {
+      t.set_byte_enable_ptr(byte_enable);
+      t.set_byte_enable_length(4);
+    }
     sc_time delay = sc_core::SC_ZERO_TIME;
     t.set_command(write ? tlm::TLM_WRITE_COMMAND : tlm::TLM_READ_COMMAND);
     t.set_address(offset);
@@ -180,6 +185,11 @@ struct Tester : sc_core::sc_module {
     wr(0x0C, 0xFFFFFFFFu);
     check(rd(0x0C) == Mvu::kEnds, "IRQ_EN keeps bits 1..3 only");
     wr(0x10, 0x100);
+    unsigned char low_byte[4] = {TLM_BYTE_ENABLED, TLM_BYTE_DISABLED, TLM_BYTE_DISABLED,
+                                 TLM_BYTE_DISABLED};
+    access(true, 0x10, 0x01010101u, low_byte);
+    access(true, 0x04, 0x01010101u, low_byte);
+    check(rd(0x10) == 0x100 && rd(0x08) == 0, "partial writes are ignored");
     wr(0x04, 2);  // ABORT while idle: ignored
     wr(0x04, 1);
     wr(0x04, 1);  // START while busy: ignored

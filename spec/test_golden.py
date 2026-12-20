@@ -101,11 +101,21 @@ class ChainTest(unittest.TestCase):
             "mat_split_second_half": ERR_BUS,
             "first_desc_bus_error": ERR_BUS,
             "first_desc_misaligned": ERR_MISALIGNED,
+            "dst_split_second_half": ERR_BUS,
+            "desc_split_second_half": ERR_BUS,
+            "vec_split": None,       # split cases that succeed, kept as regressions
+            "desc_split_ok": None,
         }
         for sc in error_scenarios():
             res, _ = run_chain(sc.mem, sc.desc)
+            if expect[sc.name] is None:
+                self.assertEqual(res.status, STATUS_DONE, sc.name)
+                continue
             self.assertEqual(res.status, STATUS_ERR, sc.name)
             self.assertEqual(res.err_code, expect[sc.name], sc.name)
+        for name in ("dst_split_second_half", "desc_split_second_half"):
+            self.assertEqual(run_chain(by_name(name).mem, by_name(name).desc)[0].err_addr,
+                             DMA_LIMIT, name)
         self.assertEqual(run_chain(by_name("mat_split_second_half").mem,
                                    by_name("mat_split_second_half").desc)[0].err_addr, DMA_LIMIT)
         self.assertEqual(run_chain({}, 0x3_0000)[0].err_addr, 0x3_0000)
