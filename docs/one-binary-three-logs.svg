@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="14">
+  <title>One fw.bin with the same SHA-256 runs on three simulation targets; each writes a UART log, and CI fails if the three logs differ by one byte</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#334155"/></marker>
+  </defs>
+  <rect width="960" height="400" rx="12" fill="#ffffff"/>
+  <text x="24" y="34" font-size="18" font-weight="700" fill="#0f172a">One firmware binary, three simulators, one log</text>
+  <text x="24" y="56" fill="#475569">The same fw.bin (same SHA-256) runs unchanged on every target; CI compares the three UART logs byte for byte</text>
+
+  <!-- fw.bin -->
+  <rect x="24" y="180" width="140" height="90" rx="8" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="94" y="212" text-anchor="middle" font-weight="700" fill="#0f172a">fw.bin</text>
+  <text x="94" y="232" text-anchor="middle" fill="#475569" font-size="12">RISC-V firmware</text>
+  <text x="94" y="250" text-anchor="middle" fill="#475569" font-size="12">same SHA-256</text>
+  <g stroke="#334155" stroke-width="2" fill="none">
+    <path d="M164,225 L182,225 L182,125 L198,125" marker-end="url(#a)"/>
+    <line x1="164" y1="225" x2="198" y2="225" marker-end="url(#a)"/>
+    <path d="M164,225 L182,225 L182,325 L198,325" marker-end="url(#a)"/>
+  </g>
+
+  <!-- targets -->
+  <g>
+    <rect x="200" y="90" width="270" height="70" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+    <text x="216" y="118" font-weight="700" fill="#1d4ed8">Renode + SystemC TLM-2.0</text>
+    <text x="216" y="140" fill="#0f172a" font-size="12">accelerator model in a separate process</text>
+    <rect x="200" y="190" width="270" height="70" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+    <text x="216" y="218" font-weight="700" fill="#1d4ed8">Renode + verilated RTL</text>
+    <text x="216" y="240" fill="#0f172a" font-size="12">accelerator RTL co-simulated over a socket</text>
+    <rect x="200" y="290" width="270" height="70" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="2"/>
+    <text x="216" y="318" font-weight="700" fill="#1d4ed8">Verilator: full SoC in RTL</text>
+    <text x="216" y="340" fill="#0f172a" font-size="12">PicoRV32, SRAM, UART, AXI, accelerator</text>
+  </g>
+  <g stroke="#334155" stroke-width="2">
+    <line x1="470" y1="125" x2="506" y2="125" marker-end="url(#a)"/>
+    <line x1="470" y1="225" x2="506" y2="225" marker-end="url(#a)"/>
+    <line x1="470" y1="325" x2="506" y2="325" marker-end="url(#a)"/>
+  </g>
+
+  <!-- logs -->
+  <g font-size="11">
+    <rect x="508" y="90" width="226" height="70" rx="8" fill="#f1f5f9" stroke="#94a3b8"/>
+    <text x="520" y="110" font-size="12" font-weight="700" fill="#0f172a">UART log, 26 lines</text>
+    <text x="520" y="130" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#475569">chain irq: 12 done, 1 irq ok</text>
+    <text x="520" y="148" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#475569">RESULT: PASS 24/24</text>
+    <rect x="508" y="190" width="226" height="70" rx="8" fill="#f1f5f9" stroke="#94a3b8"/>
+    <text x="520" y="210" font-size="12" font-weight="700" fill="#0f172a">UART log, 26 lines</text>
+    <text x="520" y="230" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#475569">chain irq: 12 done, 1 irq ok</text>
+    <text x="520" y="248" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#475569">RESULT: PASS 24/24</text>
+    <rect x="508" y="290" width="226" height="70" rx="8" fill="#f1f5f9" stroke="#94a3b8"/>
+    <text x="520" y="310" font-size="12" font-weight="700" fill="#0f172a">UART log, 26 lines</text>
+    <text x="520" y="330" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#475569">chain irq: 12 done, 1 irq ok</text>
+    <text x="520" y="348" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#475569">RESULT: PASS 24/24</text>
+  </g>
+  <g stroke="#334155" stroke-width="2" fill="none">
+    <path d="M734,125 L752,125 L752,225" />
+    <path d="M734,325 L752,325 L752,225" />
+    <line x1="734" y1="225" x2="772" y2="225" marker-end="url(#a)"/>
+  </g>
+
+  <!-- compare -->
+  <rect x="774" y="170" width="162" height="110" rx="10" fill="#f1f5f9" stroke="#94a3b8"/>
+  <text x="855" y="196" text-anchor="middle" font-weight="700" fill="#0f172a">CI: cmp</text>
+  <text x="855" y="214" text-anchor="middle" fill="#475569" font-size="12">on every push</text>
+  <text x="855" y="242" text-anchor="middle" fill="#16a34a" font-size="12" font-weight="700">identical: pass</text>
+  <text x="855" y="264" text-anchor="middle" fill="#dc2626" font-size="12" font-weight="700">1 byte differs: fail</text>
+</svg>

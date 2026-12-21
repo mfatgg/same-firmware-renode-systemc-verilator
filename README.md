@@ -10,6 +10,8 @@ One bare-metal RISC-V firmware image runs **unchanged** (same SHA-256) on
 
 All three print the **same 706-byte console log, byte for byte**. `make ci` builds the firmware once, loads that one `fw.bin` into all three targets and compares the logs. (A different compiler gives a different binary: Ubuntu's `riscv64-unknown-elf-gcc` in CI produces another SHA-256 than the local Homebrew GCC, and the log is still identical.)
 
+![One fw.bin with the same SHA-256 runs on three simulation targets; each writes a UART log, and CI fails if the three logs differ by one byte](docs/one-binary-three-logs.svg)
+
 The device under test is a small int8 **matrix-vector unit (MVU)**, a digital stand-in for an in-memory-compute style accelerator. One spec ([spec/mvu.md](spec/mvu.md)), three implementations: a Python golden model, a SystemC TLM-2.0 model and SystemVerilog RTL, all checked against the same scenarios. Version 2 adds the parts where real designs go wrong:
 
 - a **descriptor chain** in memory with an OWN bit and write-back of a completion code;
