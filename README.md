@@ -107,4 +107,4 @@ On Ubuntu 24.04, `scripts/install-deps-ubuntu.sh` installs the toolchain (Verila
 
 Own code: MIT (`LICENSE`). Third-party parts, and the tools that are used but not shipped: see [LICENSES.md](LICENSES.md).
 
-Developed with an AI coding assistant. Every claim above is reproducible with `make ci`.
+Every claim above is reproducible with `make ci`.
